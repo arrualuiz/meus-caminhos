@@ -18,6 +18,12 @@ Tudo roda no meu PC e os dados de localização não vão para o git.
 | Onde ponho as gravações do celular | `dados/brutos/` (qualquer subpasta, `.csv` ou `.gpx`) |
 | Nome dos lugares (Casa, Trabalho…) | `dados/lugares.json`, criado na primeira análise |
 | O relatório | `saida/relatorio.html` |
+| Abrir as páginas (o mapa só funciona assim) | `python3 meus_caminhos.py abrir` → http://localhost:8765/site.html |
+| Trânsito ao vivo (TomTom): guardar a chave e testar | `python3 meus_caminhos.py chave`, depois `chegada` |
+| **No celular, com senha** (a mesma da página do financeiro) | https://minha-moto-la.vercel.app; atualizar: `python3 meus_caminhos.py analisar` e `publicar` |
+| A página da moto (chuva, gasolina, km) | `python3 meus_caminhos.py site` → `saida/site.html` |
+| Anotar que abasteci | `python3 meus_caminhos.py abastecer 53,54 --km 105700` (`--parcial` se não encheu) |
+| Anotar o hodômetro | `python3 meus_caminhos.py km 105700` |
 
 Só usa a biblioteca padrão do Python 3.10+. O mapa do relatório precisa de internet (Leaflet e OpenStreetMap); as tabelas, não.
 
@@ -55,7 +61,7 @@ Depois:
 ```bash
 cd ~/dev/projetos/meus-caminhos
 python3 meus_caminhos.py analisar
-xdg-open saida/relatorio.html
+python3 meus_caminhos.py abrir
 ```
 
 Na primeira análise, abro o `dados/lugares.json` e troco "Lugar 1", "Lugar 2"… por nomes de verdade. A próxima análise já usa os nomes.
@@ -70,6 +76,14 @@ Na primeira análise, abro o `dados/lugares.json` e troco "Lugar 1", "Lugar 2"�
 6. **Análise** (`caminhos/analise.py`): para cada versão, mediana, melhor e pior tempo, tempo no sinaleiro, sinaleiros que só ela tem e tempo por horário de saída. Só comparo versões com 2 viagens ou mais.
 7. **Relatório** (`caminhos/relatorio.py`): um HTML só, com mapa, a comparação das versões, o ranking dos sinaleiros e todas as viagens.
 
+## A página da moto
+
+- **Chuva:** os pontos, os horários e a regra da capa vêm do `quem-acerta-o-tempo`; o navegador busca a previsão na hora. O estudo da previsão continua lá.
+- **Gasolina:** `dados/moto/abastecimentos.csv` (a aba GASOLINA da planilha, abr a nov/2025, mais o que eu anoto) e, só para leitura, o banco do financeiro (as linhas "Completar Tanque da Moto") e as notas fiscais (preço do litro).
+- **Consumo:** de tanque cheio a tanque cheio, pela mediana: 47,6 km/l em 2025.
+- **Km:** sem hodômetro anotado, estimo pela gasolina (≈). Anotar o hodômetro ao abastecer deixa tudo exato.
+- **Chutes a conferir** em `dados/moto/config.json`: tanque de 12 litros, passagem de ônibus, consumo do carro e o preço do litro antes da primeira nota.
+
 ## Os trajetos de exemplo
 
 `caminhos/exemplo.py` inventa uma cidade em grade com 20 viagens Casa ↔ Trabalho: a versão A passa por sinaleiros rápidos e a B por lentos. Ele grava junto um `gabarito.json`, e os testes conferem se a análise acha as 20 viagens, separa as versões certas, conta as paradas e recomenda a A. O relatório de exemplo avisa no topo que os dados são inventados.
@@ -79,11 +93,15 @@ Na primeira análise, abro o `dados/lugares.json` e troco "Lugar 1", "Lugar 2"�
 Esse é o dado mais sensível que eu tenho: onde moro, onde trabalho, a que horas saio. Por isso:
 
 - `dados/` e `saida/` ficam fora do git (`.gitignore`);
-- a única coisa que sai do PC é o pedido dos sinaleiros ao OpenStreetMap, que manda só um retângulo da região (não os trajetos), e uma vez só por causa do cache. Com `--sem-internet` nem isso.
+- a página da moto consulta no Open-Meteo a previsão de dois pontos (perto de casa e do trabalho);
+- o trânsito ao vivo manda à TomTom pontos a uns 500 m de casa e do trabalho; a chave fica em `~/.config/meus-caminhos/`, fora do git e da página;
+- na Vercel, a página e o relatório vão criptografados com a senha (`caminhos/publicar.py`); a chave da TomTom, os pontos a 500 m e o segredo do trânsito ficam em variáveis protegidas do projeto lá;
+- no mais, a única coisa que sai do PC é o pedido dos sinaleiros ao OpenStreetMap, que manda só um retângulo da região (não os trajetos), e uma vez só por causa do cache. Com `--sem-internet` nem isso.
 
 ## Onde parei
 
 - **09/12/2026:** fase 1 pronta e testada com os trajetos de exemplo (12 testes passando; download dos sinaleiros testado num pedaço do centro de Curitiba). Falta gravar trajetos de verdade.
+- **10/12/2026:** 3 viagens reais gravadas (volta de 09/12, ida e volta de 10/12) e analisadas com os sinaleiros do OpenStreetMap. Continuo gravando até ~23/12 para ter 2 semanas de dados. À noite, a página da moto no PC e na Vercel, com a chuva e o trânsito ao vivo. Os números da gasolina e os trajetos só mudam quando eu publico. Falta a leitura de hoje do hodômetro.
 
 ## Próximos passos
 

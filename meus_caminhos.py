@@ -4,14 +4,22 @@
     python3 meus_caminhos.py analisar             # lê dados/brutos e escreve saida/relatorio.html
     python3 meus_caminhos.py analisar --sem-internet   # usa só os sinaleiros que já estão no cache
     python3 meus_caminhos.py exemplo              # gera trajetos inventados e o relatório de exemplo
+    python3 meus_caminhos.py site                # monta saida/site.html (a chuva, a gasolina e os km da moto)
+    python3 meus_caminhos.py abrir               # abre as páginas no navegador (o mapa precisa deste jeito)
+    python3 meus_caminhos.py chave               # guarda a chave da TomTom (o trânsito ao vivo)
+    python3 meus_caminhos.py chegada             # saindo agora, que horas eu chego
+    python3 meus_caminhos.py publicar            # manda as páginas, trancadas com senha, para a Vercel
+    python3 meus_caminhos.py abastecer 53,54 --km 105700   # anota que completei o tanque (--parcial se não encheu)
+    python3 meus_caminhos.py km 105700           # anota o hodômetro
 """
 
 import argparse
 import json
 import sys
+from datetime import date
 from pathlib import Path
 
-from caminhos import analise, relatorio, semaforos, versoes
+from caminhos import analise, moto, pagina_moto, publicar, relatorio, semaforos, transito, versoes
 from caminhos.ler import ler_pasta
 from caminhos.viagens import separar_viagens
 
@@ -53,6 +61,43 @@ def rodar(pasta_brutos, arquivo_lugares, saida, sinaleiros_json=None, pasta_cach
     return dados
 
 
+def abrir(pasta, porta=8765):
+    """O OpenStreetMap recusa o mapa de página aberta como arquivo (file://), que não diz de onde vem o pedido."""
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+    import webbrowser
+
+    class Pagina(SimpleHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.split("?")[0] != "/chegada.json":
+                return super().do_GET()
+            try:
+                codigo, corpo = 200, transito.calcular_com_cache(pasta.parent / "dados" / "moto")
+            except Exception as e:  # noqa: BLE001
+                codigo, corpo = 503, {"erro": str(e) if isinstance(e, RuntimeError) else "não consegui calcular"}
+            dados = json.dumps(corpo, ensure_ascii=False).encode()
+            self.send_response(codigo)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(dados)))
+            self.end_headers()
+            self.wfile.write(dados)
+
+    endereco = f"http://localhost:{porta}/site.html"
+    try:
+        servidor = ThreadingHTTPServer(("127.0.0.1", porta), partial(Pagina, directory=str(pasta)))
+    except OSError:  # já está aberto em outro terminal
+        servidor = None
+    print(f"{endereco} (Ctrl+C para fechar)")
+    webbrowser.open(endereco)
+    if servidor:
+        try:
+            servidor.serve_forever()
+        except KeyboardInterrupt:
+            pass
+    return 0
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="Meus caminhos de moto")
     sub = p.add_subparsers(dest="comando", required=True)
@@ -61,7 +106,60 @@ def main(argv=None):
     a.add_argument("--saida", default=RAIZ / "saida" / "relatorio.html")
     a.add_argument("--sem-internet", action="store_true")
     sub.add_parser("exemplo", help="gera trajetos inventados e o relatório de exemplo")
+    sub.add_parser("site", help="monta a página da moto")
+    sub.add_parser("abrir", help="abre as páginas no navegador, só neste PC")
+    sub.add_parser("chave", help="guarda a chave da TomTom")
+    sub.add_parser("chegada", help="saindo agora, que horas eu chego")
+    sub.add_parser("publicar", help="manda as páginas para a Vercel, com senha")
+    numero = lambda s: float(s.replace(".", "").replace(",", ".") if "," in s else s)
+    ab = sub.add_parser("abastecer", help="anota um abastecimento")
+    ab.add_argument("valor", type=numero)
+    ab.add_argument("--litros", type=numero)
+    ab.add_argument("--km", type=numero)
+    ab.add_argument("--parcial", action="store_true", help="não completei o tanque")
+    km = sub.add_parser("km", help="anota o hodômetro")
+    km.add_argument("km", type=numero)
+    for s in (ab, km):
+        s.add_argument("--data", type=date.fromisoformat, default=date.today(), help="aaaa-mm-dd (hoje, se faltar)")
     args = p.parse_args(argv)
+
+    if args.comando == "abrir":
+        return abrir(RAIZ / "saida")
+
+    pasta_moto = RAIZ / "dados" / "moto"
+    if args.comando == "chave":
+        from getpass import getpass
+        chave = getpass("Cola a chave da TomTom e dá Enter (ela não aparece): ").strip()
+        if not chave:
+            print("Não veio nada, não guardei.")
+            return 1
+        transito.guardar_chave(chave)
+        print("Guardada. Testando:")
+    if args.comando in ("chave", "chegada"):
+        try:
+            c = transito.calcular(pasta_moto)
+        except RuntimeError as e:
+            print(e)
+            return 1
+        print(f"{c['trecho'].capitalize()}: {c['minutos']} min (trânsito: +{c['atraso']}), chegando às {c['chegada']}.")
+        if "sair_ate" in c:
+            print(f"Para chegar às {c['entrada']}: sair {c['sair_ate']}.")
+        return 0
+    if args.comando == "abastecer":
+        moto.anotar(pasta_moto, "abastecimentos.csv", ["data", "valor", "litros", "km", "cheio"],
+                    {"data": args.data, "valor": args.valor, "litros": args.litros, "km": args.km,
+                     "cheio": int(not args.parcial)})
+    elif args.comando == "km":
+        moto.anotar(pasta_moto, "km.csv", ["data", "km"], {"data": args.data, "km": args.km})
+    if args.comando in ("site", "publicar", "abastecer", "km"):
+        dados = moto.calcular(pasta_moto)
+        if not dados:
+            print("Faltam abastecimentos com o hodômetro em dados/moto/abastecimentos.csv.")
+            return 1
+        print(f"Página: {pagina_moto.escrever(dados, RAIZ / 'saida' / 'site.html')}")
+        if args.comando == "publicar":
+            print(f"No ar: {publicar.publicar(dados, pasta_moto, RAIZ / 'saida' / 'relatorio.html')}")
+        return 0
 
     if args.comando == "exemplo":
         from caminhos import exemplo

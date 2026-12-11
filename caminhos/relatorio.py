@@ -7,6 +7,7 @@ MODELO = r"""<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Meus caminhos de moto</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
@@ -61,7 +62,7 @@ MODELO = r"""<!DOCTYPE html>
 </main>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-const DADOS = __DADOS__;
+const RELATO = __DADOS__;
 const EXEMPLO = __EXEMPLO__;
 const CORES = ["#0b6bcb", "#e8710a", "#7b3fbf", "#1a7f37", "#c2185b", "#00838f"];
 const cor = v => CORES[(v.charCodeAt(0) - 65) % CORES.length];
@@ -85,7 +86,7 @@ function tabela(t, cab, linhas, numericas = []) {
 }
 const min = m => m >= 60 ? `${Math.floor(m / 60)}h${String(Math.round(m % 60)).padStart(2, "0")}` : `${m} min`;
 
-const r = DADOS.resumo;
+const r = RELATO.resumo;
 document.getElementById("periodo").textContent = r.viagens ? `De ${r.de} a ${r.ate}` : "Nenhuma viagem ainda.";
 if (EXEMPLO) document.getElementById("aviso").append(el("div", { class: "aviso" },
   "Dados de EXEMPLO, inventados para testar o programa. Não são viagens de verdade."));
@@ -95,7 +96,7 @@ for (const [rot, val] of [["viagens", r.viagens], ["rodados", `${r.km} km`], ["e
 }
 
 const caixaTrajetos = document.getElementById("trajetos");
-for (const t of DADOS.trajetos) {
+for (const t of RELATO.trajetos) {
   const c = el("div", { class: "cartao" });
   c.append(el("h3", {}, `${t.origem} → ${t.destino}`), el("p", {}, `${t.viagens} viagens. ${t.motivo}`));
   const tb = el("table");
@@ -120,27 +121,30 @@ for (const t of DADOS.trajetos) {
 
 tabela(document.getElementById("sinaleiros"),
   ["Sinaleiro", "Passei", "Parei", "% parei", "Espera típica", "Maior espera", "Tempo total"],
-  DADOS.sinaleiros.slice(0, 30).map(s => ({ celulas: [s.nome, s.passagens, s.paradas, `${s.parou_pct}%`,
+  RELATO.sinaleiros.slice(0, 30).map(s => ({ celulas: [s.nome, s.passagens, s.paradas, `${s.parou_pct}%`,
     `${s.espera_mediana_s} s`, `${s.espera_max_s} s`, min(s.total_min)] })), [1, 2, 3, 4, 5, 6]);
 
 tabela(document.getElementById("viagens"),
   ["Saída", "Trajeto", "Versão", "Duração", "Km", "Parado", "No sinaleiro", "Paradas (sinaleiro)"],
-  DADOS.viagens.slice().reverse().map(v => ({ celulas: [v.inicio, `${v.origem} → ${v.destino}`, v.versao,
+  RELATO.viagens.slice().reverse().map(v => ({ celulas: [v.inicio, `${v.origem} → ${v.destino}`, v.versao,
     min(v.duracao_min), v.km, min(v.parado_min), min(v.sinaleiro_min), `${v.paradas} (${v.paradas_sinaleiro})`] })),
   [3, 4, 5, 6, 7]);
 
 const filtro = document.getElementById("filtro");
 filtro.append(el("option", { value: "" }, "todos"));
-for (const t of DADOS.trajetos) filtro.append(el("option", { value: `${t.origem} → ${t.destino}` }, `${t.origem} → ${t.destino}`));
+for (const t of RELATO.trajetos) filtro.append(el("option", { value: `${t.origem} → ${t.destino}` }, `${t.origem} → ${t.destino}`));
 
-if (window.L && DADOS.viagens.length) {
+if (window.L && RELATO.viagens.length) {
   const mapa = L.map("mapa");
+  if (location.protocol === "file:")  // aberto como arquivo, o OpenStreetMap bloqueia o fundo do mapa
+    document.getElementById("mapa").insertAdjacentHTML("beforebegin", '<div class="aviso">O fundo do mapa não aparece com a página aberta como arquivo. Rode <b>python3 meus_caminhos.py abrir</b> e use <a href="http://localhost:8765/relatorio.html">este endereço</a>.</div>');
+  else
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
     { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(mapa);
   const camada = L.layerGroup().addTo(mapa);
   const sinal = L.layerGroup().addTo(mapa);
-  const maiorTotal = Math.max(1, ...DADOS.sinaleiros.map(s => s.total_min));
-  for (const s of DADOS.sinaleiros) {
+  const maiorTotal = Math.max(1, ...RELATO.sinaleiros.map(s => s.total_min));
+  for (const s of RELATO.sinaleiros) {
     if (!s.paradas) continue;
     L.circleMarker([s.lat, s.lon], { radius: 5 + 15 * Math.sqrt(s.total_min / maiorTotal), color: "#d32f2f", weight: 1, fillOpacity: 0.5 })
       .bindPopup(el("div", {}, el("b", {}, s.nome), el("br"),
@@ -150,7 +154,7 @@ if (window.L && DADOS.viagens.length) {
     camada.clearLayers();
     const qual = filtro.value;
     const limites = [];
-    for (const v of DADOS.viagens) {
+    for (const v of RELATO.viagens) {
       if (qual && `${v.origem} → ${v.destino}` !== qual) continue;
       L.polyline(v.caminho, { color: cor(v.versao), weight: 3, opacity: 0.55 })
         .bindTooltip(`${v.inicio} · versão ${v.versao} · ${min(v.duracao_min)}`).addTo(camada);
