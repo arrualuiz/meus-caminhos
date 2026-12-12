@@ -29,6 +29,35 @@ def baixar(pontos, pasta_cache):
     return baixar_osm(_consulta, "vias", pontos, pasta_cache)
 
 
+URL_PREFEITURA = "https://transito.curitiba.pr.gov.br/fiscalizacaoeletronica"
+
+
+def baixar_prefeitura(arquivo, dias=30):
+    """A lista oficial de radares e lombadas da prefeitura, com as coordenadas. Baixa de novo a cada 30 dias."""
+    import html
+    import re
+    import time
+    import urllib.request
+    from pathlib import Path
+    arquivo = Path(arquivo)
+    if arquivo.exists() and time.time() - arquivo.stat().st_mtime < dias * 86400:
+        return
+    pedido = urllib.request.Request(URL_PREFEITURA, headers={"User-Agent": "Mozilla/5.0 meus-caminhos"})
+    pagina = urllib.request.urlopen(pedido, timeout=60).read().decode("utf-8", "ignore")
+    out = []
+    for it in pagina.split('<div class="item-lista">')[1:]:
+        def campo(k):
+            m = re.search(r'lbl' + k + r'_\d+">(.*?)</span>', it, re.S)
+            return html.unescape(m[1].strip()) if m else ""
+        m = re.search(r"verNoMapa\(&#39;(-?[\d.]+)&#39;,&#39;(-?[\d.]+)&#39;", it)
+        if m:
+            tipos = [x for x in re.findall(r"class='(icone-[a-z-]+|icn-[a-z-]+\d*)'", it) if x != "icone-discreto"]
+            out.append({"rua": campo("Local"), "id": campo("Identificacao"), "trecho": campo("Trecho"),
+                        "lat": float(m[1]), "lon": float(m[2]), "tipos": tipos})
+    if len(out) > 100:  # a página mudou de jeito? então fica a lista antiga
+        arquivo.write_text(json.dumps(out, ensure_ascii=False))
+
+
 def _limite(txt):
     try:
         return int(str(txt).split()[0])
@@ -67,6 +96,7 @@ class Vias:
                                      "limite": _limite(el["tags"].get("maxspeed"))})
         for r in self.radares:
             r["rua"], r["limite"] = self._rua_do_radar(r)
+            r["rua_osm"] = r["rua"]
 
     def _perto(self, lat, lon, ate):
         from .geo import dist_ponto_segmento
@@ -90,9 +120,36 @@ class Vias:
         mesmo = [s for _, s in self._perto(r["lat"], r["lon"], 40) if r["limite"] and s[4] == r["limite"]]
         return (mesmo[0][5], r["limite"]) if mesmo else (None, None)
 
-    def com_extras(self, arquivo):
-        """Radares que eu vi na rua e o mapa não tem (dados/radares_extras.json: rua, lat, lon, limite)."""
+    def com_prefeitura(self, arquivo):
+        """Os radares de velocidade da lista oficial da prefeitura (dados/cache/fiscalizacao_prefeitura.json, baixada de
+        transito.curitiba.pr.gov.br/fiscalizacaoeletronica), no lugar dos do OpenStreetMap, que tinham radar que não
+        existe. Os da mesma rua a menos de 40 m (um por faixa ou sentido) viram um só."""
         from pathlib import Path
+        if not Path(arquivo).exists():
+            return self
+        novos = []
+        for o in json.loads(Path(arquivo).read_text(encoding="utf-8")):
+            if "icone-velocidade" not in o["tipos"]:
+                continue
+            limite = next((int(x.rsplit("-", 1)[1]) for x in o["tipos"] if x.startswith("icn-velocidade-")), None)
+            perto = self._perto(o["lat"], o["lon"], 30)
+            rua_osm = perto[0][1][5] if perto else None
+            limite = limite or (perto[0][1][4] if perto else None)
+            if any(n["rua"] == o["rua"] and dist(n["lat"], n["lon"], o["lat"], o["lon"]) < 40 for n in novos):
+                continue
+            novos.append({"lat": o["lat"], "lon": o["lon"], "limite": limite, "rua": o["rua"], "rua_osm": rua_osm,
+                          "onde": o["id"]})
+        self.radares = novos
+        return self
+
+    def com_extras(self, arquivo, ignorados=None):
+        """Radares que eu vi na rua e o mapa não tem (dados/radares_extras.json: rua, lat, lon, limite) e os que o
+        mapa tem e eu conferi que não existem (dados/radares_ignorados.json: lat, lon)."""
+        from pathlib import Path
+        if ignorados and Path(ignorados).exists():
+            fora = json.loads(Path(ignorados).read_text(encoding="utf-8"))
+            self.radares = [r for r in self.radares
+                            if not any(dist(r["lat"], r["lon"], f["lat"], f["lon"]) <= 15 for f in fora)]
         if Path(arquivo).exists():
             for r in json.loads(Path(arquivo).read_text(encoding="utf-8")):
                 self.radares.append({"lat": r["lat"], "lon": r["lon"], "limite": r["limite"],
@@ -190,7 +247,7 @@ def analisar(viagens, vias, sinaleiros):
             perto = [i for i, p in enumerate(pts) if dist(p.lat, p.lon, rad["lat"], rad["lon"]) <= 30]
             k = min(perto, key=lambda i: dist(pts[i].lat, pts[i].lon, rad["lat"], rad["lon"]), default=None)
             minha = vias.rua(pts[k].lat, pts[k].lon, rumos[k], 30) if k is not None and rumos[k] is not None else None
-            if not minha or minha[5] != rad["rua"]:  # radar da rua que eu só cruzei
+            if not minha or minha[5] != rad.get("rua_osm", rad["rua"]):  # radar da rua que eu só cruzei
                 continue
             perto = [kmh[i] for i in perto]
             vel = round(max(perto))

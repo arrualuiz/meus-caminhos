@@ -57,10 +57,17 @@ def rodar(pasta_brutos, arquivo_lugares, saida, sinaleiros_json=None, pasta_cach
     versoes.separar_versoes(viagens)
     dados = analise.analisar(viagens, sinaleiros)
     if not exemplo:
+        if not sem_internet:
+            try:
+                pilotagem.baixar_prefeitura(Path(pasta_cache) / "fiscalizacao_prefeitura.json")
+            except OSError as e:
+                print(f"Sem a lista de radares da prefeitura desta vez: {e}")
         vias_osm = _vias(viagens, pasta_cache, sem_internet)
         if vias_osm:
             pil = pilotagem.analisar(
-                viagens, pilotagem.Vias(vias_osm).com_extras(RAIZ / "dados" / "radares_extras.json"), sinaleiros)
+                viagens, pilotagem.Vias(vias_osm).com_prefeitura(
+                    pasta_cache / "fiscalizacao_prefeitura.json").com_extras(
+                    RAIZ / "dados" / "radares_extras.json", RAIZ / "dados" / "radares_ignorados.json"), sinaleiros)
             for s in dados["sinaleiros"]:
                 s["reduzi"] = pil["reduzidas"].get(s["id"], 0)
             dados["pilotagem"] = pil
