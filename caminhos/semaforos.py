@@ -3,7 +3,7 @@
 import json
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .geo import caixa, dist, dist_ao_caminho
@@ -24,6 +24,7 @@ class Sinaleiro:
     lat: float
     lon: float
     nome: str
+    nos: list = field(default_factory=list)  # [(lat, lon)] de cada nó do cruzamento
 
 
 def _consulta(s, w, n, e):
@@ -34,6 +35,11 @@ def _consulta(s, w, n, e):
 
 def baixar(pontos, pasta_cache):
     """Baixa (ou lê do cache) os sinaleiros da região dos pontos. Devolve o JSON do Overpass."""
+    return baixar_osm(_consulta, "semaforos", pontos, pasta_cache)
+
+
+def baixar_osm(consulta, prefixo, pontos, pasta_cache):
+    """Pergunta ao Overpass sobre a região dos pontos (só o retângulo, nunca os trajetos) e guarda no cache."""
     s, w, n, e = caixa(pontos, folga_m=500)
     # arredonda para o cache servir de novo quando os trajetos forem parecidos
     s, w = (int(s * 100) - 1) / 100, (int(w * 100) - 1) / 100
@@ -41,25 +47,25 @@ def baixar(pontos, pasta_cache):
     pasta_cache = Path(pasta_cache)
     pasta_cache.mkdir(parents=True, exist_ok=True)
 
-    for arq in pasta_cache.glob("semaforos_*.json"):
+    for arq in pasta_cache.glob(f"{prefixo}_*.json"):
         cs, cw, cn, ce = (float(x) for x in arq.stem.split("_")[1:5])
         if cs <= s and cw <= w and cn >= n and ce >= e:
             return json.loads(arq.read_text())
 
-    corpo = urllib.parse.urlencode({"data": _consulta(s, w, n, e)}).encode()
+    corpo = urllib.parse.urlencode({"data": consulta(s, w, n, e)}).encode()
     erros = []
     for url in OVERPASS:
         pedido = urllib.request.Request(url, data=corpo, headers={"User-Agent": "meus-caminhos/0.1"})
         try:
-            with urllib.request.urlopen(pedido, timeout=120) as r:
+            with urllib.request.urlopen(pedido, timeout=180) as r:
                 dados = json.load(r)
             break
         except (OSError, ValueError) as erro:
             erros.append(f"{url}: {erro}")
     else:
-        raise RuntimeError("Não consegui baixar os sinaleiros. Tente mais tarde ou use --sem-internet.\n"
+        raise RuntimeError("Não consegui baixar do OpenStreetMap. Tente mais tarde ou use --sem-internet.\n"
                            + "\n".join(erros))
-    (pasta_cache / f"semaforos_{s}_{w}_{n}_{e}.json").write_text(json.dumps(dados))
+    (pasta_cache / f"{prefixo}_{s}_{w}_{n}_{e}.json").write_text(json.dumps(dados))
     return dados
 
 
@@ -76,7 +82,7 @@ def agrupar(dados):
             for no in el.get("nodes", []):
                 ruas_do_no.setdefault(no, set()).add(nome)
 
-    grupos = []  # [lat, lon, quantos, ruas]
+    grupos = []  # [lat, lon, quantos, ruas, nós]
     for no in nos:
         for g in grupos:
             if dist(g[0], g[1], no["lat"], no["lon"]) <= JUNTA_NOS:
@@ -85,15 +91,26 @@ def agrupar(dados):
                 g[1] = (g[1] * k + no["lon"]) / (k + 1)
                 g[2] += 1
                 g[3] |= ruas_do_no.get(no["id"], set())
+                g[4].append((no["lat"], no["lon"]))
                 break
         else:
-            grupos.append([no["lat"], no["lon"], 1, set(ruas_do_no.get(no["id"], set()))])
+            grupos.append([no["lat"], no["lon"], 1, set(ruas_do_no.get(no["id"], set())), [(no["lat"], no["lon"])]])
 
     sinaleiros = []
-    for i, (lat, lon, _, ruas) in enumerate(grupos):
+    for i, (lat, lon, _, ruas, nos_do_grupo) in enumerate(grupos):
         nome = " × ".join(sorted(r for r in ruas if r)) or "Sinaleiro sem nome no mapa"
-        sinaleiros.append(Sinaleiro(i, lat, lon, nome))
+        sinaleiros.append(Sinaleiro(i, lat, lon, nome, nos_do_grupo))
     return sinaleiros
+
+
+def com_extras(sinaleiros, arquivo):
+    """Os sinaleiros que o OpenStreetMap ainda não tem e eu vi na rua: dados/sinaleiros_extras.json,
+    uma lista de {"nome", "lat", "lon"}."""
+    if not Path(arquivo).exists():
+        return sinaleiros
+    extras = json.loads(Path(arquivo).read_text(encoding="utf-8"))
+    return sinaleiros + [Sinaleiro(len(sinaleiros) + i, e["lat"], e["lon"], f"{e['nome']} (cadastrado por mim)")
+                         for i, e in enumerate(extras)]
 
 
 def ligar(viagens, sinaleiros):
@@ -104,7 +121,8 @@ def ligar(viagens, sinaleiros):
         for p in v.paradas:
             melhor, menor = None, PARADA_NO_SINALEIRO
             for x in perto:
-                d = dist(p.lat, p.lon, x.lat, x.lon)
+                # até o nó mais perto: num cruzamento grande, o centro do grupo pode ficar a 60 m da faixa
+                d = min(dist(p.lat, p.lon, la, lo) for la, lo in (x.nos or [(x.lat, x.lon)]))
                 if d <= menor:
                     melhor, menor = x.id, d
             p.sinaleiro = melhor

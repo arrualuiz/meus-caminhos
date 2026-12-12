@@ -19,7 +19,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from caminhos import analise, moto, pagina_moto, publicar, relatorio, semaforos, transito, versoes
+from caminhos import analise, moto, pilotagem, pagina_moto, publicar, relatorio, semaforos, transito, versoes
 from caminhos.ler import ler_pasta
 from caminhos.viagens import separar_viagens
 
@@ -49,16 +49,38 @@ def rodar(pasta_brutos, arquivo_lugares, saida, sinaleiros_json=None, pasta_cach
         todos = [p for v in viagens for p in v.pontos]
         dados_osm = semaforos.baixar(todos, pasta_cache)
     sinaleiros = semaforos.agrupar(dados_osm)
+    if not exemplo:
+        sinaleiros = semaforos.com_extras(sinaleiros, RAIZ / "dados" / "sinaleiros_extras.json")
     semaforos.ligar(viagens, sinaleiros)
 
     versoes.nomear_lugares(viagens, arquivo_lugares)
     versoes.separar_versoes(viagens)
     dados = analise.analisar(viagens, sinaleiros)
+    if not exemplo:
+        vias_osm = _vias(viagens, pasta_cache, sem_internet)
+        if vias_osm:
+            pil = pilotagem.analisar(
+                viagens, pilotagem.Vias(vias_osm).com_extras(RAIZ / "dados" / "radares_extras.json"), sinaleiros)
+            for s in dados["sinaleiros"]:
+                s["reduzi"] = pil["reduzidas"].get(s["id"], 0)
+            dados["pilotagem"] = pil
     arq = relatorio.escrever(dados, saida, exemplo=exemplo)
     for t in dados["trajetos"]:
         print(f"  {t['origem']} → {t['destino']}: {t['viagens']} viagens. {t['motivo']}")
     print(f"Relatório: {arq}")
     return dados
+
+
+def _vias(viagens, pasta_cache, sem_internet):
+    """Os limites de velocidade e os radares do OpenStreetMap (do cache, ou baixados uma vez)."""
+    if sem_internet:
+        arqs = list(Path(pasta_cache).glob("vias_*.json"))
+        return json.loads(arqs[0].read_text()) if arqs else None
+    try:
+        return pilotagem.baixar([p for v in viagens for p in v.pontos], pasta_cache)
+    except RuntimeError as e:
+        print(f"Sem os limites de velocidade desta vez: {e}")
+        return None
 
 
 def abrir(pasta, porta=8765):

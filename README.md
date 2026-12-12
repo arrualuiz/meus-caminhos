@@ -21,6 +21,8 @@ Tudo roda no meu PC e os dados de localização não vão para o git.
 | Abrir as páginas (o mapa só funciona assim) | `python3 meus_caminhos.py abrir` → http://localhost:8765/site.html |
 | Trânsito ao vivo (TomTom): guardar a chave e testar | `python3 meus_caminhos.py chave`, depois `chegada` |
 | **No celular, com senha** (a mesma da página do financeiro) | https://minha-moto-la.vercel.app; atualizar: `python3 meus_caminhos.py analisar` e `publicar` |
+| Radar que o mapa não tem | `dados/radares_extras.json` (`rua`, `onde`, `lat`, `lon`, `limite`) |
+| Sinaleiro que o mapa não tem | `dados/sinaleiros_extras.json` (`nome`, `lat`, `lon`) |
 | A página da moto (chuva, gasolina, km) | `python3 meus_caminhos.py site` → `saida/site.html` |
 | Anotar que abasteci | `python3 meus_caminhos.py abastecer 53,54 --km 105700` (`--parcial` se não encheu) |
 | Anotar o hodômetro | `python3 meus_caminhos.py km 105700` |
@@ -74,7 +76,8 @@ Na primeira análise, abro o `dados/lugares.json` e troco "Lugar 1", "Lugar 2"�
 4. **Sinaleiros** (`caminhos/semaforos.py`): baixa do OpenStreetMap (Overpass) os sinaleiros da região uma vez só e guarda em `dados/cache/`. Junta os nós do mesmo cruzamento e dá nome pelas ruas ("Rua A × Rua B"). Parada que termina a até 45 m de um sinaleiro é parada de sinaleiro; as outras são trânsito.
 5. **Lugares e versões** (`caminhos/versoes.py`): começo e fim de cada viagem viram lugares (raio de 300 m). Cada trajeto (origem → destino, ida e volta separadas) é dividido em versões: o caminho vira um conjunto de quadradinhos de 60 m, e viagens com 70% ou mais em comum são a mesma versão.
 6. **Análise** (`caminhos/analise.py`): para cada versão, mediana, melhor e pior tempo, tempo no sinaleiro, sinaleiros que só ela tem e tempo por horário de saída. Só comparo versões com 2 viagens ou mais.
-7. **Relatório** (`caminhos/relatorio.py`): um HTML só, com mapa, a comparação das versões, o ranking dos sinaleiros e todas as viagens.
+7. **Pilotagem** (`caminhos/pilotagem.py`): baixa do OpenStreetMap, uma vez, os limites de velocidade das ruas e os radares (`dados/cache/vias_*.json`). Cada ponto do GPS (andando a 15 km/h ou mais) é casado com a rua mais perto na mesma direção; com duas ruas coladas, como a Linha Verde e a marginal, vale a de limite maior. Radar só conta se eu estava na rua dele. "Reduzi pro verde": num sinaleiro em que não parei, vinha a 30 km/h ou mais, baixei para menos de 20 e segui reto.
+8. **Relatório** (`caminhos/relatorio.py`): um HTML só, com mapa, a comparação das versões, o ranking dos sinaleiros e todas as viagens.
 
 ## A página da moto
 
@@ -96,12 +99,13 @@ Esse é o dado mais sensível que eu tenho: onde moro, onde trabalho, a que hora
 - a página da moto consulta no Open-Meteo a previsão de dois pontos (perto de casa e do trabalho);
 - o trânsito ao vivo manda à TomTom pontos a uns 500 m de casa e do trabalho; a chave fica em `~/.config/meus-caminhos/`, fora do git e da página;
 - na Vercel, a página e o relatório vão criptografados com a senha (`caminhos/publicar.py`); a chave da TomTom, os pontos a 500 m e o segredo do trânsito ficam em variáveis protegidas do projeto lá;
-- no mais, a única coisa que sai do PC é o pedido dos sinaleiros ao OpenStreetMap, que manda só um retângulo da região (não os trajetos), e uma vez só por causa do cache. Com `--sem-internet` nem isso.
+- no mais, a única coisa que sai do PC são os pedidos dos sinaleiros e dos limites de velocidade ao OpenStreetMap, que mandam só um retângulo da região (não os trajetos), e uma vez só por causa do cache. Com `--sem-internet` nem isso.
 
 ## Onde parei
 
 - **09/12/2026:** fase 1 pronta e testada com os trajetos de exemplo (12 testes passando; download dos sinaleiros testado num pedaço do centro de Curitiba). Falta gravar trajetos de verdade.
 - **10/12/2026:** 3 viagens reais gravadas (volta de 09/12, ida e volta de 10/12) e analisadas com os sinaleiros do OpenStreetMap. Continuo gravando até ~23/12 para ter 2 semanas de dados. À noite, a página da moto no PC e na Vercel, com a chuva e o trânsito ao vivo. Os números da gasolina e os trajetos só mudam quando eu publico. Falta a leitura de hoje do hodômetro.
+- **11/12/2026:** 5 viagens (ida pela Brigadeiro Franco e volta pela 24 de Maio). Sinaleiro da Saldanha × Visconde de Nacar cadastrado à mão; o "Como eu piloto" (limites, radares, reduzidas pro verde) entrou no relatório. Radar da Westphalen do Parolin cadastrado onde eu sei que ele está; falta conferir se o radar que o mapa põe no nº 2833 existe.
 
 ## Próximos passos
 

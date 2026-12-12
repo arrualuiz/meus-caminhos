@@ -33,6 +33,7 @@ MODELO = r"""<!DOCTYPE html>
   th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--linha); vertical-align:top; }
   th { font-weight:600; color:var(--fraco); font-size:13px; }
   td.n, th.n { text-align:right; }
+  .estourou td { color:#b00020; font-weight:600; }
   .melhor td { color:var(--bom); font-weight:600; }
   .rolar { overflow-x:auto; }
   .bolinha { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; }
@@ -47,7 +48,7 @@ MODELO = r"""<!DOCTYPE html>
   <div class="numeros" id="numeros"></div>
 
   <h2>Mapa</h2>
-  <p class="fraco">Cada cor é uma versão do trajeto. Os círculos vermelhos são os sinaleiros (maior = mais tempo perdido) e os pontos cinza são paradas fora de sinaleiro.
+  <p class="fraco">Cada cor é uma versão do trajeto. Os círculos vermelhos são os sinaleiros (maior = mais tempo perdido) e os pontos cinza são paradas fora de sinaleiro. Os pontos azuis são radares.
   Trajeto: <select id="filtro"></select></p>
   <div id="mapa"></div>
 
@@ -56,6 +57,8 @@ MODELO = r"""<!DOCTYPE html>
 
   <h2>Os sinaleiros que mais me seguram</h2>
   <div class="cartao rolar"><table id="sinaleiros"></table></div>
+
+  <div id="pilotagem"></div>
 
   <h2>Todas as viagens</h2>
   <div class="cartao rolar"><table id="viagens"></table></div>
@@ -119,10 +122,40 @@ for (const t of RELATO.trajetos) {
   caixaTrajetos.append(c);
 }
 
+const comReduzi = RELATO.pilotagem != null;
 tabela(document.getElementById("sinaleiros"),
-  ["Sinaleiro", "Passei", "Parei", "% parei", "Espera típica", "Maior espera", "Tempo total"],
+  ["Sinaleiro", "Passei", "Parei", "% parei", "Espera típica", "Maior espera", "Tempo total", ...(comReduzi ? ["Reduzi pro verde"] : [])],
   RELATO.sinaleiros.slice(0, 30).map(s => ({ celulas: [s.nome, s.passagens, s.paradas, `${s.parou_pct}%`,
-    `${s.espera_mediana_s} s`, `${s.espera_max_s} s`, min(s.total_min)] })), [1, 2, 3, 4, 5, 6]);
+    `${s.espera_mediana_s} s`, `${s.espera_max_s} s`, min(s.total_min), ...(comReduzi ? [s.reduzi || "—"] : [])] })), [1, 2, 3, 4, 5, 6, 7]);
+
+const P = RELATO.pilotagem;
+if (P) {
+  const caixa = document.getElementById("pilotagem"), pr = P.resumo;
+  const abaixo = pr.dif_mediana <= 0 ? `${-pr.dif_mediana} km/h abaixo` : `${pr.dif_mediana} km/h acima`;
+  caixa.append(el("h2", {}, "Como eu piloto"),
+    el("p", { class: "fraco" }, `Velocidade do GPS contra o limite de cada rua e os radares do OpenStreetMap, em ${min(pr.medido_min)} de rua com limite conhecido (só conta andando a 15 km/h ou mais). O velocímetro da moto costuma marcar um pouco mais que o GPS.`));
+  const nums = el("div", { class: "numeros" });
+  for (const [rot, val] of [["do limite, na mediana", abaixo], ["do tempo acima do limite", `${pr.acima_pct}%`],
+                            ["do tempo 10 km/h acima ou mais", `${pr.dez_pct}%`], ["radares no caminho", pr.radares],
+                            ["vezes que reduzi pro verde", pr.reduzidas]])
+    nums.append(el("div", { class: "numero" }, el("b", {}, val), el("span", { class: "fraco" }, rot)));
+  caixa.append(nums);
+  if (P.radares.length) {
+    const t = el("table");
+    tabela(t, ["Radar", "Limite", "Passei", "Minha maior", "Mediana", "Folga"], P.radares.map(r => ({
+      classe: r.multaria ? "estourou" : "",
+      celulas: [r.rua, `${r.limite} km/h`, r.passagens, `${r.maior} km/h`, `${r.mediana} km/h`,
+                r.maior > r.limite ? `${r.maior - r.limite} acima${r.multaria ? " (passa da tolerância de 7)" : ""}` : `${r.limite - r.maior} abaixo`] })),
+      [1, 2, 3, 4]);
+    caixa.append(el("h3", { style: "margin-top:18px" }, "Radares"), el("div", { class: "cartao rolar" }, t));
+  }
+  const tr = el("table");
+  tabela(tr, ["Rua", "Limite", "Minha maior", "Tempo acima", "Viagens"], P.ruas.map(r => ({
+    celulas: [r.rua, `${r.limite} km/h`, `${r.max} km/h`, `${r.acima_pct}%`, r.viagens] })), [1, 2, 3, 4]);
+  // o que importa são os radares; o resto fica fechado
+  caixa.append(el("details", { style: "margin-top:18px" }, el("summary", {}, "Ruas sem radar em que passo do limite"),
+    el("div", { class: "cartao rolar" }, tr)));
+}
 
 tabela(document.getElementById("viagens"),
   ["Saída", "Trajeto", "Versão", "Duração", "Km", "Parado", "No sinaleiro", "Paradas (sinaleiro)"],
@@ -150,6 +183,9 @@ if (window.L && RELATO.viagens.length) {
       .bindPopup(el("div", {}, el("b", {}, s.nome), el("br"),
         `Parei ${s.paradas} de ${s.passagens} vezes; espera típica ${s.espera_mediana_s} s; total ${min(s.total_min)}`)).addTo(sinal);
   }
+  if (RELATO.pilotagem) for (const r of RELATO.pilotagem.radares)
+    L.circleMarker([r.lat, r.lon], { radius: 5, color: r.multaria ? "#b00020" : "#1565c0", weight: 2, fillOpacity: 0.9 })
+      .bindPopup(`Radar de ${r.limite} km/h · ${r.rua}<br>minha maior: ${r.maior} km/h`).addTo(sinal);
   function desenhar() {
     camada.clearLayers();
     const qual = filtro.value;

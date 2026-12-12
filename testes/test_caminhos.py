@@ -6,7 +6,7 @@ from pathlib import Path
 from caminhos import analise, exemplo, semaforos, versoes
 from caminhos.geo import Ponto
 from caminhos.ler import ler_csv, ler_gpx, limpar
-from caminhos.viagens import Viagem, achar_paradas, separar_viagens, velocidades
+from caminhos.viagens import Parada, Viagem, achar_paradas, separar_viagens, velocidades
 
 
 def reta(t0, n, passo=2.0, vel=12.0, lat0=-25.43, lon0=-49.27, parar_em=None, parar_por=0):
@@ -136,3 +136,23 @@ class TestExemploDePontaAPonta(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCruzamentoGrande(unittest.TestCase):
+    def test_parada_vale_pelo_no_mais_perto_e_nao_pelo_centro(self):
+        # três nós em fila, a 20 m um do outro: o centro fica no do meio; paro 30 m depois do último
+        m = 1 / 111_320
+        nos = [{"type": "node", "id": i, "lat": -25.43 + i * 20 * m, "lon": -49.27} for i in range(3)]
+        sin = semaforos.agrupar({"elements": nos})
+        self.assertEqual(len(sin), 1)
+        v = Viagem(reta(0, 80, lat0=-25.43 - 100 * m), [])
+        v.paradas = [Parada(0, 40, -25.43 + 70 * m, -49.27)]  # 50 m do centro, 30 m do último nó
+        semaforos.ligar([v], sin)
+        self.assertEqual(v.paradas[0].sinaleiro, 0)
+
+    def test_sinaleiro_cadastrado_a_mao(self):
+        with tempfile.TemporaryDirectory() as d:
+            arq = Path(d) / "sinaleiros_extras.json"
+            arq.write_text(json.dumps([{"nome": "Rua A × Rua B", "lat": -25.4, "lon": -49.2}]))
+            sin = semaforos.com_extras([semaforos.Sinaleiro(0, -25.5, -49.3, "X")], arq)
+        self.assertEqual([(s.id, s.nome) for s in sin], [(0, "X"), (1, "Rua A × Rua B (cadastrado por mim)")])
